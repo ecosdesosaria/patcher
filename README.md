@@ -1,11 +1,17 @@
-# Ecos de Sosaria — Patcher & Launcher v1.0.2
+# Ecos de Sosaria — Patcher & Launcher v1.0.3
 
 Patcher/launcher em Go puro para o shard **Ecos de Sosaria** (Ultima Online / cliente TazUO), com atualização do próprio patcher e atualização dos arquivos do jogo hospedados no Cloudflare R2.
 
 - **Site oficial:** <https://ecosdesosaria.com>
 - **Dúvidas? XMPP:** `xmpp:ecosdesosaria@conference.isacloud.cc?join`
 
-Novidades da **v1.0.2**:
+Novidades da **v1.0.3**:
+
+- Endpoint de atualização alterado para o bucket público `https://pub-1f2ac98ec225422cad7b4b194c687a9d.r2.dev` (`baseURL` em `main.go`).
+- A URL do bucket **não é exibida na interface**: a linha `Patch` saiu do painel de informações, e avisos de retentativa e a caixa de erro substituem a URL/host por `servidor-de-patch`.
+- O endereço do site e o XMPP continuam visíveis no cabeçalho e em “Precisa de ajuda?”.
+
+Novidades da **v1.0.2** (mantidas):
 
 - No Linux, ao abrir o `EcosPatcher` com duplo clique (sem terminal), ele detecta que não há TTY e se reabre automaticamente dentro de um emulador de terminal gráfico, encerrando o processo original. Assim o cabeçalho, o progresso e principalmente a caixa de erro com “Pressione ENTER” ficam visíveis.
 - `ECOS_PATCHER_NO_TERMINAL=1` desativa a reabertura (útil para scripts/automação).
@@ -68,7 +74,7 @@ No topo de `main.go`:
 ```go
 const (
 	// EDITE AQUI: URL pública do bucket R2 (sem a barra final).
-	baseURL = "https://patch.ecosdesosaria.com"
+	baseURL = "https://pub-1f2ac98ec225422cad7b4b194c687a9d.r2.dev"
 
 	// Pasta no bucket que espelha a pasta local Files/.
 	// Ex.: baseURL + "/Files/map0.mul". Use "" para publicar o conteúdo
@@ -79,7 +85,7 @@ const (
 	siteURL  = "https://ecosdesosaria.com"
 	xmppRoom = "xmpp:ecosdesosaria@conference.isacloud.cc?join"
 
-	patcherVersion = "1.0.2"
+	patcherVersion = "1.0.3"
 	manifestName   = "manifest.json"
 )
 ```
@@ -94,7 +100,7 @@ patcher/windows/EcosPatcher.exe
 patcher/mac/EcosPatcher
 ```
 
-O patcher baixa cada item de `manifest.files` de `baseURL + "/" + remoteFilesPrefix + "/" + path` (com `remoteFilesPrefix = "Files"`, `map0.mul` vira `https://patch.ecosdesosaria.com/Files/map0.mul`). Se preferir publicar o conteúdo de `Files/` na raiz do bucket, troque `remoteFilesPrefix` para `""` e faça upload de `Files/*` para a raiz. Os caminhos remotos dos binários do patcher são definidos em `gen_manifest.go` (`patcher/linux/...`, `patcher/windows/...`, `patcher/mac/...`).
+O patcher baixa cada item de `manifest.files` de `baseURL + "/" + remoteFilesPrefix + "/" + path` (com `remoteFilesPrefix = "Files"`, `map0.mul` vira `https://pub-1f2ac98ec225422cad7b4b194c687a9d.r2.dev/Files/map0.mul`). Se preferir publicar o conteúdo de `Files/` na raiz do bucket, troque `remoteFilesPrefix` para `""` e faça upload de `Files/*` para a raiz. Os caminhos remotos dos binários do patcher são definidos em `gen_manifest.go` (`patcher/linux/...`, `patcher/windows/...`, `patcher/mac/...`). A URL de `baseURL` é usada apenas internamente: não aparece no cabeçalho nem nas mensagens de erro exibidas ao jogador (o texto é redigido para `servidor-de-patch`).
 
 ## Visual (tema do site, em modo texto)
 
@@ -106,12 +112,11 @@ A interface usa a paleta oficial do site (`--irish`, `--herb-blend`, `--aqua-lak
 [cedro]  dos Ecos de         ──────────────  ◆  ──────────────
 [cedro]  Sosaria             Servidor de Ultima Online focado em roleplay,
 [cedro]                      onde suas ações moldam o mundo.
-[cedro]                      PATCHER & LAUNCHER  ·  v1.0.2
+[cedro]                      PATCHER & LAUNCHER  ·  v1.0.3
 [borda inferior em vinho]
 ╔══════════════════════════════════════════════════════════════════════════════╗
 ║ Plataforma : linux/amd64                                                   ║
 ║ Instalação : /caminho/para/Ecos de Sosaria                                 ║
-║ Patch      : https://patch.ecosdesosaria.com                               ║
 ║ Site       : https://ecosdesosaria.com                                     ║
 ║ XMPP       : xmpp:ecosdesosaria@conference.isacloud.cc?join                ║
 ╚══════════════════════════════════════════════════════════════════════════════╝
@@ -125,7 +130,7 @@ A interface usa a paleta oficial do site (`--irish`, `--herb-blend`, `--aqua-lak
 
 ## Abrir terminal no Linux (duplo clique)
 
-Um executável ELF não tem um terminal associado: ao receber duplo clique, o gerenciador de arquivos roda o binário diretamente, sem TTY. Na v1.0.2 o patcher resolve isso sozinho:
+Um executável ELF não tem um terminal associado: ao receber duplo clique, o gerenciador de arquivos roda o binário diretamente, sem TTY. Desde a v1.0.2 o patcher resolve isso sozinho:
 
 1. No início de `main()`, `relaunchInTerminal()` verifica se stdin, stdout e stderr são terminais reais (ioctl `TCGETS`).
 2. Se **nenhum** for terminal e existir sessão gráfica (`DISPLAY` ou `WAYLAND_DISPLAY`), ele procura um emulador no `PATH`, nesta ordem: `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `mate-terminal`, `kgx`, `ptyxis`, `lxterminal`, `qterminal`, `tilix`, `terminator`, `kitty`, `alacritty`, `wezterm`, `foot`, `xterm`.
@@ -211,7 +216,7 @@ O arquivo `manifest.example.json` foi gerado pelo próprio script; o formato é:
 ```json
 {
   "version": 1,
-  "generated_at": "2026-12-30T13:37:06Z",
+  "generated_at": "2026-12-30T14:19:37Z",
   "files": [
     {
       "path": "data/art.uop",
@@ -228,17 +233,17 @@ O arquivo `manifest.example.json` foi gerado pelo próprio script; o formato é:
     "linux": {
       "path": "patcher/linux/EcosPatcher",
       "size": 5275800,
-      "sha256": "01061b7cfff72e8bae4e1254a93c2986e6103a65fc7b0d9d681286e9e5bff79a"
+      "sha256": "ea11fbd21359134454f7e9d9587dd9c7ef28f65b3a139431f30aeb2e3907fd69"
     },
     "windows": {
       "path": "patcher/windows/EcosPatcher.exe",
-      "size": 5443072,
-      "sha256": "377dc2e2d36ba9b83e2279c4a827ce0eee833b7113b588b9e18074f72aa322e8"
+      "size": 5443584,
+      "sha256": "ea7cd74a6ae656d87d8a06ad12d23fba14ee62dd896eece727884992009fb4f5"
     },
     "mac": {
       "path": "patcher/mac/EcosPatcher",
       "size": 5146786,
-      "sha256": "86551f4055fdebad5a5941db93c3892386fd4dabee25b1b03a143397060d357e"
+      "sha256": "11e90f43d3f57abb7d0b571309fc9d71c74c400b9e0c3b5027f8aeb24f35bf41"
     }
   }
 }
@@ -271,4 +276,4 @@ go test ./...
 go vet ./...
 ```
 
-Os testes cobrem validação de manifesto e caminhos, layout da instalação, hash local, downloads com retentativa/corrupção/404, atualização segura via `.tmp`, preservação de arquivos extras, bloqueio de escape por link simbólico, os helpers de self-update Unix/Windows, as larguras do tema (brasão, caixas, faixas e barra de progresso), a presença do site, XMPP e versão `1.0.2` no cabeçalho e na caixa de erro, e a reabertura automática em terminal no Linux (incluindo `ECOS_PATCHER_NO_TERMINAL` e ausência de sessão gráfica).
+Os testes cobrem validação de manifesto e caminhos, layout da instalação, hash local, downloads com retentativa/corrupção/404, atualização segura via `.tmp`, preservação de arquivos extras, bloqueio de escape por link simbólico, os helpers de self-update Unix/Windows, as larguras do tema (brasão, caixas, faixas e barra de progresso), a presença do site, XMPP e versão `1.0.3` no cabeçalho e na caixa de erro, a ausência da URL do bucket no cabeçalho/avisos/erros (substituída por `servidor-de-patch`), e a reabertura automática em terminal no Linux (incluindo `ECOS_PATCHER_NO_TERMINAL` e ausência de sessão gráfica).

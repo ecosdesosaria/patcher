@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -60,8 +61,11 @@ func TestCrestArtWidths(t *testing.T) {
 }
 
 func TestBannerContent(t *testing.T) {
-	if patcherVersion != "1.0.2" {
-		t.Fatalf("versão = %q; esperado 1.0.2", patcherVersion)
+	if patcherVersion != "1.0.3" {
+		t.Fatalf("versão = %q; esperado 1.0.3", patcherVersion)
+	}
+	if baseURL != "https://pub-1f2ac98ec225422cad7b4b194c687a9d.r2.dev" {
+		t.Fatalf("baseURL = %q", baseURL)
 	}
 	if siteURL != "https://ecosdesosaria.com" {
 		t.Fatalf("siteURL = %q", siteURL)
@@ -74,11 +78,10 @@ func TestBannerContent(t *testing.T) {
 	printBanner(&out, bannerInfo{
 		platform: "linux/amd64",
 		root:     "/tmp/ecos",
-		server:   "https://patch.ecosdesosaria.com",
 	})
 	text := stripANSI(out.String())
 	for _, want := range []string{
-		"v1.0.2",
+		"v1.0.3",
 		"https://ecosdesosaria.com",
 		"xmpp:ecosdesosaria@conference.isacloud.cc?join",
 		"S  O  S  A  R  I  A",
@@ -88,14 +91,40 @@ func TestBannerContent(t *testing.T) {
 			t.Errorf("cabeçalho não contém %q", want)
 		}
 	}
+	for _, forbidden := range []string{"pub-1f2ac98ec225422cad7b4b194c687a9d", "r2.dev", "patch.ecosdesosaria.com", "Patch      :"} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("cabeçalho não deveria expor %q", forbidden)
+		}
+	}
 
+	// A caixa de erro deve mostrar ajuda, mas nunca a URL do bucket de patch.
 	var fatal bytes.Buffer
-	renderFatal(&fatal, fmt.Errorf("sem conexão"))
+	renderFatal(&fatal, fmt.Errorf("falha ao baixar o manifesto: requisição HTTP: Get %q: dial tcp: lookup pub-1f2ac98ec225422cad7b4b194c687a9d.r2.dev: no such host", baseURL+"/manifest.json?t=123"))
 	fatalText := stripANSI(fatal.String())
-	for _, want := range []string{"https://ecosdesosaria.com", "xmpp:ecosdesosaria@conference.isacloud.cc?join", "Pressione ENTER"} {
+	for _, want := range []string{"https://ecosdesosaria.com", "xmpp:ecosdesosaria@conference.isacloud.cc?join", "Pressione ENTER", "servidor-de-patch"} {
 		if !strings.Contains(fatalText, want) {
 			t.Errorf("caixa de erro não contém %q", want)
 		}
+	}
+	for _, forbidden := range []string{"pub-1f2ac98ec225422cad7b4b194c687a9d", "r2.dev"} {
+		if strings.Contains(fatalText, forbidden) {
+			t.Errorf("caixa de erro não deveria expor %q", forbidden)
+		}
+	}
+}
+
+func TestRetryNoticeRedactsPatchEndpoint(t *testing.T) {
+	var out bytes.Buffer
+	err := fmt.Errorf("requisição HTTP: Get %q: EOF", baseURL+"/manifest.json?t=123")
+	printRetryNotice(&out, "manifest.json", 1, 3, err, time.Second)
+	text := stripANSI(out.String())
+	for _, forbidden := range []string{"pub-1f2ac98ec225422cad7b4b194c687a9d", "r2.dev"} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("aviso de retentativa não deveria expor %q:\n%s", forbidden, text)
+		}
+	}
+	if !strings.Contains(text, "servidor-de-patch") {
+		t.Errorf("aviso de retentativa deveria usar o placeholder:\n%s", text)
 	}
 }
 
@@ -123,7 +152,6 @@ func TestBoxWidths(t *testing.T) {
 		printBanner(&out, bannerInfo{
 			platform: "linux/amd64",
 			root:     "/home/jogador/Games/Ecos de Sosaria/uma pasta com nome bem comprido para testar o corte",
-			server:   "https://patch.ecosdesosaria.com",
 		})
 		assertWidths(t, out.String(), true)
 	})

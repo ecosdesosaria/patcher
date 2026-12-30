@@ -250,7 +250,6 @@ func printInfoPanel(out io.Writer, banner bannerInfo) {
 	printBoxBorder(out, "╔", "═", "╗", colCedar)
 	printInfoRow(out, "Plataforma", banner.platform, false)
 	printInfoRow(out, "Instalação", banner.root, false)
-	printInfoRow(out, "Patch", banner.server, true)
 	printInfoRow(out, "Site", siteURL, true)
 	printInfoRow(out, "XMPP", xmppRoom, true)
 	printBoxBorder(out, "╚", "═", "╝", colCedar)
@@ -365,7 +364,7 @@ func printIndented(out io.Writer, indent int, text string, fg uint32, attrs ...s
 
 func printRetryNotice(out io.Writer, label string, failedAttempt, maxAttempts int, err error, delay time.Duration) {
 	clearLine(out)
-	printStatus(out, "AVISO", colAmberInk, "Falha ao baixar %s: %v", label, err)
+	printStatus(out, "AVISO", colAmberInk, "Falha ao baixar %s: %s", label, redactPatchEndpoint(err.Error()))
 	printIndented(out, 10, fmt.Sprintf("Nova tentativa em %s (%d/%d)...", delay, failedAttempt+1, maxAttempts), colCedar)
 }
 
@@ -495,7 +494,7 @@ func renderFatal(out io.Writer, err error) {
 	)
 	printBoxBorder(out, "╠", "═", "╣", colOxblood)
 
-	for _, line := range wrapText(err.Error(), panelInner) {
+	for _, line := range wrapText(redactPatchEndpoint(err.Error()), panelInner) {
 		printBoxInner(out, colOxblood, paint(line, colInk, colPaperLight), runeLen(line))
 	}
 

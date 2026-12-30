@@ -29,7 +29,9 @@ import (
 
 const (
 	// EDITE AQUI: URL pública do bucket R2 (sem a barra final).
-	baseURL = "https://patch.ecosdesosaria.com"
+	// Esta URL é uso interno do patcher: não aparece no cabeçalho nem nas
+	// mensagens de erro exibidas ao jogador.
+	baseURL = "https://pub-1f2ac98ec225422cad7b4b194c687a9d.r2.dev"
 
 	// Pasta no bucket que espelha a pasta local Files/.
 	// Ex.: baseURL + "/Files/map0.mul". Use "" para publicar o conteúdo
@@ -40,7 +42,7 @@ const (
 	siteURL  = "https://ecosdesosaria.com"
 	xmppRoom = "xmpp:ecosdesosaria@conference.isacloud.cc?join"
 
-	patcherVersion = "1.0.2"
+	patcherVersion = "1.0.3"
 	manifestName   = "manifest.json"
 )
 
@@ -184,7 +186,6 @@ type installInfo struct {
 type bannerInfo struct {
 	platform string
 	root     string
-	server   string
 }
 
 // app reune o estado usado nas etapas de rede.
@@ -226,7 +227,6 @@ func run() error {
 	banner := bannerInfo{
 		platform: runtime.GOOS + "/" + runtime.GOARCH,
 		root:     "(não identificada)",
-		server:   baseURL,
 	}
 	if info != nil {
 		banner.root = info.root
@@ -900,6 +900,22 @@ func newHTTPClient() *http.Client {
 		ExpectContinueTimeout: time.Second,
 	}
 	return &http.Client{Transport: transport}
+}
+
+// redactPatchEndpoint remove a URL/host do bucket de patch de qualquer texto
+// antes de ele ser exibido ao jogador (avisos de retentativa e caixa de erro).
+// A constante baseURL continua no código, mas não é exposta na interface.
+func redactPatchEndpoint(text string) string {
+	const placeholder = "servidor-de-patch"
+	endpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if endpoint == "" {
+		return text
+	}
+	text = strings.ReplaceAll(text, endpoint, placeholder)
+	if parsed, err := url.Parse(endpoint); err == nil && parsed.Host != "" {
+		text = strings.ReplaceAll(text, parsed.Host, placeholder)
+	}
+	return text
 }
 
 func normalizeBaseURL(raw string) (string, error) {

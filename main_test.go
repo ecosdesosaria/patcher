@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -61,8 +62,8 @@ func TestCrestArtWidths(t *testing.T) {
 }
 
 func TestBannerContent(t *testing.T) {
-	if patcherVersion != "1.0.3" {
-		t.Fatalf("versão = %q; esperado 1.0.3", patcherVersion)
+	if patcherVersion != "1.0.4" {
+		t.Fatalf("versão = %q; esperado 1.0.4", patcherVersion)
 	}
 	if baseURL != "https://pub-1f2ac98ec225422cad7b4b194c687a9d.r2.dev" {
 		t.Fatalf("baseURL = %q", baseURL)
@@ -81,7 +82,7 @@ func TestBannerContent(t *testing.T) {
 	})
 	text := stripANSI(out.String())
 	for _, want := range []string{
-		"v1.0.3",
+		"v1.0.4",
 		"https://ecosdesosaria.com",
 		"xmpp:ecosdesosaria@conference.isacloud.cc?join",
 		"S  O  S  A  R  I  A",
@@ -254,6 +255,8 @@ func TestManifestValidation(t *testing.T) {
 		{"files ausente", func(m *Manifest) { m.Files = nil }},
 		{"path traversal", func(m *Manifest) { m.Files[0].Path = "../fora.mul" }},
 		{"path absoluto", func(m *Manifest) { m.Files[0].Path = "/etc/passwd" }},
+		{"sufixo tmp reservado", func(m *Manifest) { m.Files[0].Path = "data/arquivo.tmp" }},
+		{"sufixo tmp maiusculo", func(m *Manifest) { m.Files[0].Path = "data/ARQUIVO.TMP" }},
 		{"duplicado case-insensitive", func(m *Manifest) { m.Files[1].Path = "MAP0.MUL" }},
 		{"size negativo", func(m *Manifest) { m.Files[0].Size = -1 }},
 		{"sha curto", func(m *Manifest) { m.Files[0].SHA256 = "abc" }},
@@ -592,7 +595,7 @@ func TestUpdateGameFilesEndToEnd(t *testing.T) {
 		"/Files/zero.dat":        {},
 		"/Files/sub/mais/um.bin": {0x00, 0x01, 0x02, 0xff},
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, ok := remoteFiles[r.URL.Path]
 		if !ok {
 			http.NotFound(w, r)
@@ -696,7 +699,7 @@ func TestUpdateGameFilesRejectsSymlinkParent(t *testing.T) {
 	}
 
 	payload := []byte("nao deve escapar")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(payload)
 	}))
 	defer server.Close()
@@ -729,6 +732,119 @@ func TestUpdateGameFilesRejectsSymlinkParent(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "pwn.txt")); !os.IsNotExist(err) {
 		t.Fatalf("arquivo foi escrito fora de Files/: stat err=%v", err)
+	}
+}
+
+func TestURLLayerRequiresHTTPS(t *testing.T) {
+	for _, raw := range []string{
+		"http://example.com",
+		"https://user:pass@example.com",
+		"https://example.com/?x=1",
+		"https://example.com/#frag",
+		"ftp://example.com",
+	} {
+		if _, err := normalizeBaseURL(raw); err == nil {
+			t.Errorf("normalizeBaseURL deveria rejeitar %q", raw)
+		}
+	}
+
+	base, err := normalizeBaseURL("https://example.com/base/")
+	if err != nil {
+		t.Fatalf("URL https válida rejeitada: %v", err)
+	}
+	if base != "https://example.com/base" {
+		t.Fatalf("base normalizada = %q", base)
+	}
+	if got, err := resolveURL(base, "Files/map0.mul"); err != nil || got != "https://example.com/base/Files/map0.mul" {
+		t.Fatalf("resolveURL = %q, err=%v", got, err)
+	}
+	if _, err := resolveURL("http://example.com", "Files/map0.mul"); err == nil {
+		t.Fatal("resolveURL deveria rejeitar base HTTP")
+	}
+}
+
+func TestHTTPClientHardening(t *testing.T) {
+	client := newHTTPClient()
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transporte inesperado: %T", client.Transport)
+	}
+	if transport.TLSClientConfig == nil {
+		t.Fatal("TLSClientConfig deveria estar definido")
+	}
+	if transport.TLSClientConfig.InsecureSkipVerify {
+		t.Fatal("InsecureSkipVerify não pode ser true")
+	}
+	if transport.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+		t.Fatalf("versão mínima de TLS fraca: %d", transport.TLSClientConfig.MinVersion)
+	}
+	if client.CheckRedirect == nil {
+		t.Fatal("CheckRedirect deveria bloquear redirecionamentos")
+	}
+
+	var targetHits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits.Add(1)
+		_, _ = io.WriteString(w, "destino")
+	}))
+	defer target.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/manifest.json", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	resp, err := client.Get(redirector.URL + "/manifest.json")
+	if err != nil {
+		t.Fatalf("erro inesperado ao receber 302: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("status = %d; esperado 302 sem seguir redirecionamento", resp.StatusCode)
+	}
+	if targetHits.Load() != 0 {
+		t.Fatal("o cliente seguiu o redirecionamento para outro host")
+	}
+
+	// O mesmo redirect deve virar erro permanente no download (sem retentativas).
+	dest := filepath.Join(t.TempDir(), "x.tmp")
+	err = downloadAttempt(context.Background(), client, downloadSpec{
+		url:     redirector.URL + "/x",
+		dest:    dest,
+		size:    3,
+		sha256:  sha256Hex([]byte("abc")),
+		timeout: downloadTimeout(3),
+	})
+	if err == nil || isRetryable(err) {
+		t.Fatalf("redirect deveria ser erro permanente; err=%v retryable=%v", err, isRetryable(err))
+	}
+}
+
+func TestValidateLauncherFile(t *testing.T) {
+	dir := t.TempDir()
+	regular := filepath.Join(dir, "TazUOLauncher")
+	if err := os.WriteFile(regular, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateLauncherFile(regular, "TazUOLauncher"); err != nil {
+		t.Fatalf("launcher regular rejeitado: %v", err)
+	}
+
+	if runtime.GOOS != "windows" {
+		noExec := filepath.Join(dir, "SemExec")
+		if err := os.WriteFile(noExec, []byte("#!/bin/sh\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateLauncherFile(noExec, "SemExec"); err == nil {
+			t.Fatal("launcher sem permissão de execução deveria ser rejeitado")
+		}
+
+		link := filepath.Join(dir, "LauncherLink")
+		if err := os.Symlink(regular, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateLauncherFile(link, "LauncherLink"); err == nil {
+			t.Fatal("launcher que é link simbólico deveria ser rejeitado")
+		}
 	}
 }
 

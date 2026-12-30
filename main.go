@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,7 +43,7 @@ const (
 	siteURL  = "https://ecosdesosaria.com"
 	xmppRoom = "xmpp:ecosdesosaria@conference.isacloud.cc?join"
 
-	patcherVersion = "1.0.3"
+	patcherVersion = "1.0.4"
 	manifestName   = "manifest.json"
 )
 
@@ -116,6 +117,11 @@ func (m *Manifest) validate() error {
 		entry := &m.Files[i]
 		if err := validatePortableRelPath(entry.Path); err != nil {
 			return fmt.Errorf("files[%d].path inválido: %w", i, err)
+		}
+		// O download usa <destino>.tmp como arquivo temporário; um arquivo do
+		// manifesto com esse sufixo poderia colidir/remover outro arquivo válido.
+		if strings.HasSuffix(strings.ToLower(entry.Path), ".tmp") {
+			return fmt.Errorf("files[%d].path inválido: o sufixo .tmp é reservado para downloads", i)
 		}
 		key := strings.ToLower(entry.Path)
 		if previous, exists := seen[key]; exists {
@@ -334,18 +340,8 @@ func inspectInstallation(rawExePath string) (*installInfo, error) {
 	}
 
 	launcherPath := filepath.Join(exeDir, launcherName)
-	launcherInfo, err := os.Stat(launcherPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%s não encontrado em %s. Mantenha o cliente TazUO junto do patcher", launcherName, exeDir)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("não foi possível verificar %s: %w", launcherPath, err)
-	}
-	if !launcherInfo.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s não é um arquivo executável válido: %s", launcherName, launcherPath)
-	}
-	if runtime.GOOS != "windows" && launcherInfo.Mode()&0o111 == 0 {
-		return nil, fmt.Errorf("%s está sem permissão de execução. Rode: chmod +x %q", launcherName, launcherPath)
+	if err := validateLauncherFile(launcherPath, launcherName); err != nil {
+		return nil, err
 	}
 
 	filesDir := filepath.Join(root, "Files")
@@ -384,6 +380,29 @@ func platformDetails(goos string) (key, folder, launcher string, err error) {
 	default:
 		return "", "", "", fmt.Errorf("plataforma não suportada: %s", goos)
 	}
+}
+
+// validateLauncherFile confirma que o launcher é um arquivo regular dentro da
+// pasta esperada, sem seguir links simbólicos. É chamada na detecção da
+// instalação e novamente imediatamente antes do exec.Command.
+func validateLauncherFile(launcherPath, launcherName string) error {
+	info, err := os.Lstat(launcherPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s não encontrado em %s. Mantenha o cliente TazUO junto do patcher", launcherName, filepath.Dir(launcherPath))
+	}
+	if err != nil {
+		return fmt.Errorf("não foi possível verificar %s: %w", launcherPath, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s não pode ser um link simbólico: %s", launcherName, launcherPath)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s não é um arquivo executável válido: %s", launcherName, launcherPath)
+	}
+	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+		return fmt.Errorf("%s está sem permissão de execução. Rode: chmod +x %q", launcherName, launcherPath)
+	}
+	return nil
 }
 
 // scheduleOldCleanup tenta remover <patcher>.old. Se o arquivo ainda estiver
@@ -890,16 +909,27 @@ func isRetryableStatus(code int) bool {
 
 func newHTTPClient() *http.Client {
 	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          8,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 20 * time.Second,
-		ExpectContinueTimeout: time.Second,
+		Proxy:                  http.ProxyFromEnvironment,
+		DialContext:            (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:      true,
+		MaxIdleConns:           8,
+		IdleConnTimeout:        90 * time.Second,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  20 * time.Second,
+		ExpectContinueTimeout:  time.Second,
+		MaxResponseHeaderBytes: 1 << 20, // 1 MiB
+		// Verificação normal de certificados (sem InsecureSkipVerify) e piso TLS 1.2.
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 	}
-	return &http.Client{Transport: transport}
+	return &http.Client{
+		Transport: transport,
+		// Nunca seguir redirecionamentos: o endpoint é fixo e HTTPS. Um 3xx é
+		// tratado como erro permanente, evitando downgrade para HTTP ou desvio
+		// para outro host (inclusive em manifestos/binários).
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 // redactPatchEndpoint remove a URL/host do bucket de patch de qualquer texto
@@ -927,11 +957,14 @@ func normalizeBaseURL(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return "", errors.New("use http:// ou https://")
+	if u.Scheme != "https" {
+		return "", errors.New("use https:// (HTTP sem TLS não é permitido)")
 	}
 	if u.Host == "" {
 		return "", errors.New("URL sem host")
+	}
+	if u.User != nil {
+		return "", errors.New("a URL base não deve conter usuário/senha")
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
 		return "", errors.New("a URL base não deve conter query string nem fragmento")
@@ -949,8 +982,11 @@ func resolveURL(base, rel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", errors.New("URL base inválida")
+	if u.Scheme != "https" || u.Host == "" {
+		return "", errors.New("URL base inválida (use https://)")
+	}
+	if u.User != nil {
+		return "", errors.New("URL base não deve conter usuário/senha")
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/" + rel
 	u.RawPath = ""
@@ -1038,6 +1074,9 @@ func fetchManifestAttempt(ctx context.Context, client *http.Client, requestURL s
 
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return nil, permanentError("redirecionamento HTTP não permitido: %s", resp.Status)
+		}
 		if isRetryableStatus(resp.StatusCode) {
 			return nil, retryableError("servidor respondeu %s", resp.Status)
 		}
@@ -1120,6 +1159,9 @@ func downloadAttempt(ctx context.Context, client *http.Client, spec downloadSpec
 
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return permanentError("redirecionamento HTTP não permitido: %s", resp.Status)
+		}
 		if isRetryableStatus(resp.StatusCode) {
 			return retryableError("servidor respondeu %s", resp.Status)
 		}
@@ -1254,11 +1296,20 @@ func hashFileHex(filename string) (string, error) {
 // launchDetached inicia o TazUOLauncher sem prender o patcher ao processo filho.
 // configureDetached() é específico de cada sistema (veja platform_*.go).
 func launchDetached(launcherPath, workDir string) error {
+	name := filepath.Base(launcherPath)
+	// Revalida imediatamente antes do exec: o arquivo não pode ter virado um
+	// symlink ou desaparecido entre a detecção da instalação e o lançamento.
+	if err := validateLauncherFile(launcherPath, name); err != nil {
+		return fmt.Errorf("não foi possível iniciar %s: %w", name, err)
+	}
+	if filepath.Clean(filepath.Dir(launcherPath)) != filepath.Clean(workDir) {
+		return fmt.Errorf("launcher fora da pasta esperada: %s", launcherPath)
+	}
 	cmd := exec.Command(launcherPath)
 	cmd.Dir = workDir
 	configureDetached(cmd)
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("não foi possível iniciar %s: %w", filepath.Base(launcherPath), err)
+		return fmt.Errorf("não foi possível iniciar %s: %w", name, err)
 	}
 	_ = cmd.Process.Release()
 	return nil

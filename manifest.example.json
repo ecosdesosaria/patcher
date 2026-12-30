@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-12-30T14:19:37Z",
+  "generated_at": "2026-12-30T14:35:24Z",
   "files": [
     {
       "path": "data/art.uop",
@@ -16,18 +16,18 @@
   "patcher": {
     "linux": {
       "path": "patcher/linux/EcosPatcher",
-      "size": 5275800,
-      "sha256": "ea11fbd21359134454f7e9d9587dd9c7ef28f65b3a139431f30aeb2e3907fd69"
+      "size": 5279896,
+      "sha256": "e7a2eadb636917796456870a21e036ad76cdefd05b0563bd79834bd28a9a442d"
     },
     "windows": {
       "path": "patcher/windows/EcosPatcher.exe",
-      "size": 5443584,
-      "sha256": "ea7cd74a6ae656d87d8a06ad12d23fba14ee62dd896eece727884992009fb4f5"
+      "size": 5446144,
+      "sha256": "f441a07a3623e39a08c4d4020c30dd7b4daffdba74a15189ce4a6b30a4ecaf32"
     },
     "mac": {
       "path": "patcher/mac/EcosPatcher",
       "size": 5146786,
-      "sha256": "11e90f43d3f57abb7d0b571309fc9d71c74c400b9e0c3b5027f8aeb24f35bf41"
+      "sha256": "313b553ed61390eddda4e744af2426a3701ea36c92db3ca1783b39e3aa075293"
     }
   }
 }

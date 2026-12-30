@@ -1,11 +1,20 @@
-# Ecos de Sosaria — Patcher & Launcher v1.0.3
+# Ecos de Sosaria — Patcher & Launcher v1.0.4
 
 Patcher/launcher em Go puro para o shard **Ecos de Sosaria** (Ultima Online / cliente TazUO), com atualização do próprio patcher e atualização dos arquivos do jogo hospedados no Cloudflare R2.
 
 - **Site oficial:** <https://ecosdesosaria.com>
 - **Dúvidas? XMPP:** `xmpp:ecosdesosaria@conference.isacloud.cc?join`
 
-Novidades da **v1.0.3**:
+Novidades da **v1.0.4** (endurecimento de segurança):
+
+- HTTP só é aceito sobre **HTTPS** (`normalizeBaseURL` e `resolveURL` rejeitam `http://`).
+- O cliente HTTP **não segue redirecionamentos** (`CheckRedirect` retorna `http.ErrUseLastResponse`); respostas `3xx` viram erro permanente, bloqueando downgrade HTTPS→HTTP e desvio para outro host.
+- TLS explícito com `MinVersion: tls.VersionTLS12`, verificação normal de certificados (sem `InsecureSkipVerify`) e limite de 1 MiB para cabeçalhos de resposta.
+- O launcher (`TazUOLauncher`) não pode ser link simbólico e é revalidado imediatamente antes do `exec.Command`.
+- Manifestos não podem listar arquivos terminados em `.tmp` (sufixo reservado aos downloads temporários), evitando colisão/remoção de arquivo válido.
+- Testes novos cobrem HTTPS obrigatório, bloqueio de redirect, TLS e validação do launcher.
+
+Novidades da **v1.0.3** (mantidas):
 
 - Endpoint de atualização alterado para o bucket público `https://pub-1f2ac98ec225422cad7b4b194c687a9d.r2.dev` (`baseURL` em `main.go`).
 - A URL do bucket **não é exibida na interface**: a linha `Patch` saiu do painel de informações, e avisos de retentativa e a caixa de erro substituem a URL/host por `servidor-de-patch`.
@@ -85,7 +94,7 @@ const (
 	siteURL  = "https://ecosdesosaria.com"
 	xmppRoom = "xmpp:ecosdesosaria@conference.isacloud.cc?join"
 
-	patcherVersion = "1.0.3"
+	patcherVersion = "1.0.4"
 	manifestName   = "manifest.json"
 )
 ```
@@ -112,7 +121,7 @@ A interface usa a paleta oficial do site (`--irish`, `--herb-blend`, `--aqua-lak
 [cedro]  dos Ecos de         ──────────────  ◆  ──────────────
 [cedro]  Sosaria             Servidor de Ultima Online focado em roleplay,
 [cedro]                      onde suas ações moldam o mundo.
-[cedro]                      PATCHER & LAUNCHER  ·  v1.0.3
+[cedro]                      PATCHER & LAUNCHER  ·  v1.0.4
 [borda inferior em vinho]
 ╔══════════════════════════════════════════════════════════════════════════════╗
 ║ Plataforma : linux/amd64                                                   ║
@@ -216,7 +225,7 @@ O arquivo `manifest.example.json` foi gerado pelo próprio script; o formato é:
 ```json
 {
   "version": 1,
-  "generated_at": "2026-12-30T14:19:37Z",
+  "generated_at": "2026-12-30T14:35:24Z",
   "files": [
     {
       "path": "data/art.uop",
@@ -232,18 +241,18 @@ O arquivo `manifest.example.json` foi gerado pelo próprio script; o formato é:
   "patcher": {
     "linux": {
       "path": "patcher/linux/EcosPatcher",
-      "size": 5275800,
-      "sha256": "ea11fbd21359134454f7e9d9587dd9c7ef28f65b3a139431f30aeb2e3907fd69"
+      "size": 5279896,
+      "sha256": "e7a2eadb636917796456870a21e036ad76cdefd05b0563bd79834bd28a9a442d"
     },
     "windows": {
       "path": "patcher/windows/EcosPatcher.exe",
-      "size": 5443584,
-      "sha256": "ea7cd74a6ae656d87d8a06ad12d23fba14ee62dd896eece727884992009fb4f5"
+      "size": 5446144,
+      "sha256": "f441a07a3623e39a08c4d4020c30dd7b4daffdba74a15189ce4a6b30a4ecaf32"
     },
     "mac": {
       "path": "patcher/mac/EcosPatcher",
       "size": 5146786,
-      "sha256": "11e90f43d3f57abb7d0b571309fc9d71c74c400b9e0c3b5027f8aeb24f35bf41"
+      "sha256": "313b553ed61390eddda4e744af2426a3701ea36c92db3ca1783b39e3aa075293"
     }
   }
 }
@@ -268,6 +277,11 @@ O arquivo `manifest.example.json` foi gerado pelo próprio script; o formato é:
 - Caminhos do manifesto são validados antes de qualquer download: apenas relativos, com `/`, sem `..`, sem barra invertida, sem `:`, sem caracteres inválidos no Windows, sem nomes reservados (`CON`, `NUL`, `COM1`, `LPT1` etc.) e sem duplicatas que colidam ignorando maiúsculas/minúsculas.
 - `TazUOLauncher`, `Profiles/` e qualquer outro arquivo das pastas `Linux/`, `Windows/` e `Mac/` nunca são abertos para escrita. Os únicos arquivos modificados nessas pastas são o próprio executável do patcher, `.new` e `.old`.
 - Downloads usam `?h=<16 primeiros hex do SHA-256>` como chave de cache, para que uma versão antiga em cache não seja servida após uma atualização.
+- Toda comunicação usa exclusivamente HTTPS com validação normal de certificados e TLS mínimo 1.2. Redirecionamentos HTTP não são seguidos; qualquer `3xx` é erro permanente.
+- O `manifest.json` é limitado a 8 MiB e os downloads são gravados em streaming, com tamanho máximo esperado e hash SHA-256 conferidos antes de qualquer instalação.
+- O `TazUOLauncher` precisa ser um arquivo regular (não link simbólico), com permissão de execução em Linux/macOS, e é revalidado imediatamente antes de ser iniciado com `exec.Command` (sem shell).
+- Nomes de arquivo terminados em `.tmp` são rejeitados no manifesto para não colidirem com os temporários de download.
+- **Limitação conhecida:** o manifesto não possui assinatura digital; a confiança atual depende do HTTPS e da segurança do bucket R2. Comprometer o bucket permite publicar um patcher malicioso no auto-update. A correção recomendada é assinar o manifesto com Ed25519 e embutir apenas a chave pública no patcher.
 
 ## Testes
 
@@ -276,4 +290,4 @@ go test ./...
 go vet ./...
 ```
 
-Os testes cobrem validação de manifesto e caminhos, layout da instalação, hash local, downloads com retentativa/corrupção/404, atualização segura via `.tmp`, preservação de arquivos extras, bloqueio de escape por link simbólico, os helpers de self-update Unix/Windows, as larguras do tema (brasão, caixas, faixas e barra de progresso), a presença do site, XMPP e versão `1.0.3` no cabeçalho e na caixa de erro, a ausência da URL do bucket no cabeçalho/avisos/erros (substituída por `servidor-de-patch`), e a reabertura automática em terminal no Linux (incluindo `ECOS_PATCHER_NO_TERMINAL` e ausência de sessão gráfica).
+Os testes cobrem validação de manifesto e caminhos, layout da instalação, hash local, downloads com retentativa/corrupção/404, atualização segura via `.tmp`, preservação de arquivos extras, bloqueio de escape por link simbólico, os helpers de self-update Unix/Windows, as larguras do tema (brasão, caixas, faixas e barra de progresso), a presença do site, XMPP e versão `1.0.4` no cabeçalho e na caixa de erro, a ausência da URL do bucket no cabeçalho/avisos/erros (substituída por `servidor-de-patch`), a reabertura automática em terminal no Linux (incluindo `ECOS_PATCHER_NO_TERMINAL` e ausência de sessão gráfica), HTTPS obrigatório, bloqueio de redirecionamentos HTTP, TLS mínimo 1.2, rejeição de `.tmp` no manifesto e rejeição de launcher que seja link simbólico.
